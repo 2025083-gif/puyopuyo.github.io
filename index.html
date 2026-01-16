@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>Puyo Puyo Style Game</title>
+    <style>
+        body {
+            background-color: #222;
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            font-family: sans-serif;
+        }
+        canvas {
+            border: 4px solid #fff;
+            background-color: #000;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+        .stats {
+            margin-top: 10px;
+            font-size: 20px;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>ぷよぷよ風ゲーム</h1>
+    <canvas id="gameCanvas" width="240" height="480"></canvas>
+    <div class="stats">スコア: <span id="score">0</span></div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreElement = document.getElementById('score');
+
+    const ROWS = 12;
+    const COLS = 6;
+    const BLOCK_SIZE = 40;
+    const COLORS = [null, '#FF3333', '#33FF33', '#3333FF', '#FFFF33', '#FF33FF'];
+
+    let board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+    let score = 0;
+    let gameOver = false;
+
+    // 現在操作中のぷよ
+    let currentPuyo = {
+        x: 2,
+        y: 0,
+        color1: 0,
+        color2: 0,
+        rot: 0 // 0:上, 1:右, 2:下, 3:左 にcolor2がある
+    };
+
+    function spawnPuyo() {
+        currentPuyo.x = 2;
+        currentPuyo.y = 0;
+        currentPuyo.color1 = Math.floor(Math.random() * (COLORS.length - 1)) + 1;
+        currentPuyo.color2 = Math.floor(Math.random() * (COLORS.length - 1)) + 1;
+        currentPuyo.rot = 0;
+
+        if (board[0][2] !== 0) {
+            gameOver = true;
+            alert("ゲームオーバー！ スコア: " + score);
+            resetGame();
+        }
+    }
+
+    function resetGame() {
+        board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+        score = 0;
+        scoreElement.innerText = score;
+        gameOver = false;
+        spawnPuyo();
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // ボードの描画
+        for (let r = 0; r < ROWS; r++) {
+            for (let c = 0; c < COLS; c++) {
+                if (board[r][c]) drawBlock(c, r, board[r][c]);
+            }
+        }
+
+        // 操作中のぷよ描画
+        if (!gameOver) {
+            const pos2 = getRotPos(currentPuyo.x, currentPuyo.y, currentPuyo.rot);
+            drawBlock(currentPuyo.x, currentPuyo.y, currentPuyo.color1);
+            drawBlock(pos2.x, pos2.y, currentPuyo.color2);
+        }
+    }
+
+    function drawBlock(x, y, colorIndex) {
+        ctx.fillStyle = COLORS[colorIndex];
+        ctx.beginPath();
+        ctx.arc(x * BLOCK_SIZE + BLOCK_SIZE/2, y * BLOCK_SIZE + BLOCK_SIZE/2, BLOCK_SIZE/2 - 2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "white";
+        ctx.stroke();
+    }
+
+    function getRotPos(x, y, rot) {
+        switch(rot) {
+            case 0: return { x: x, y: y - 1 }; // 上
+            case 1: return { x: x + 1, y: y }; // 右
+            case 2: return { x: x, y: y + 1 }; // 下
+            case 3: return { x: x - 1, y: y }; // 左
+        }
+    }
+
+    function move(dx, dy) {
+        const nextX = currentPuyo.x + dx;
+        const nextY = currentPuyo.y + dy;
+        const pos2 = getRotPos(nextX, nextY, currentPuyo.rot);
+
+        if (isValid(nextX, nextY) && isValid(pos2.x, pos2.y)) {
+            currentPuyo.x = nextX;
+            currentPuyo.y = nextY;
+            return true;
+        }
+        return false;
+    }
+
+    function rotate() {
+        const nextRot = (currentPuyo.rot + 1) % 4;
+        const pos2 = getRotPos(currentPuyo.x, currentPuyo.y, nextRot);
+
+        if (isValid(pos2.x, pos2.y)) {
+            currentPuyo.rot = nextRot;
+        }
+    }
+
+    function isValid(x, y) {
+        return x >= 0 && x < COLS && y >= 0 && y < ROWS && (y < 0 || board[y][x] === 0);
+    }
+
+    function drop() {
+        if (!move(0, 1)) {
+            // 着地
+            const pos2 = getRotPos(currentPuyo.x, currentPuyo.y, currentPuyo.rot);
+            board[currentPuyo.y][currentPuyo.x] = currentPuyo.color1;
+            if (pos2.y >= 0) board[pos2.y][pos2.x] = currentPuyo.color2;
+            
+            settleBlocks().then(() => {
+                spawnPuyo();
+            });
+        }
+    }
+
+    // 浮いているブロックを落とし、消去判定を行う
+    async function settleBlocks() {
+        let changed = true;
+        while (changed) {
+            changed = applyGravity();
+            draw();
+            const matches = findMatches();
+            if (matches.length > 0) {
+                removeMatches(matches);
+                score += matches.length * 10;
+                scoreElement.innerText = score;
+                changed = true;
+                await new Promise(r => setTimeout(r, 200)); // 消える演出待ち
+            } else {
+                if (!changed) break;
+            }
+        }
+    }
+
+    function applyGravity() {
+        let moved = false;
+        for (let c = 0; c < COLS; c++) {
+            for (let r = ROWS - 1; r > 0; r--) {
+                if (board[r][c] === 0 && board[r-1][c] !== 0) {
+                    board[r][c] = board[r-1][c];
+                    board[r-1][c] = 0;
+                    moved = true;
+                }
+            }
+        }
+        return moved;
+    }
+
+    function findMatches() {
+        let matched = [];
+        let checked = Array.from({ length: ROWS }, () => Array(COLS).fill(false));
+
+        for (let r = 0; r < ROWS; r++) {
+            for (let c = 0; c < COLS; c++) {
+                if (board[r][c] !== 0 && !checked[r][c]) {
+                    let group = [];
+                    let color = board[r][c];
+                    checkRecursive(r, c, color, group, checked);
+                    if (group.length >= 4) {
+                        matched = matched.concat(group);
+                    }
+                }
+            }
+        }
+        return matched;
+    }
+
+    function checkRecursive(r, c, color, group, checked) {
+        if (r < 0 || r >= ROWS || c < 0 || c >= COLS || checked[r][c] || board[r][c] !== color) return;
+        checked[r][c] = true;
+        group.push({r, c});
+        checkRecursive(r+1, c, color, group, checked);
+        checkRecursive(r-1, c, color, group, checked);
+        checkRecursive(r, c+1, color, group, checked);
+        checkRecursive(r, c-1, color, group, checked);
+    }
+
+    function removeMatches(matches) {
+        matches.forEach(pos => {
+            board[pos.r][pos.c] = 0;
+        });
+    }
+
+    // キー入力
+    window.addEventListener('keydown', e => {
+        if (gameOver) return;
+        if (e.key === 'ArrowLeft') move(-1, 0);
+        if (e.key === 'ArrowRight') move(1, 0);
+        if (e.key === 'ArrowDown') drop();
+        if (e.key === ' ' || e.key === 'ArrowUp') rotate();
+        draw();
+    });
+
+    // メインループ
+    function update() {
+        if (!gameOver) {
+            drop();
+            draw();
+        }
+    }
+
+    spawnPuyo();
+    setInterval(update, 800);
+    draw();
+
+</script>
+</body>
+</html>
